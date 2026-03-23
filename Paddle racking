@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>East Side Pickle Paddle Rack</title>
+
+<style>
+body { font-family: Arial; background:#f4f7f6; padding:15px; max-width:900px; margin:auto; }
+h1 { text-align:center; }
+
+input { padding:12px; width:100%; margin-bottom:10px; }
+
+button {
+    padding:12px;
+    margin:5px 0;
+    border:none;
+    border-radius:6px;
+    background:#27ae60;
+    color:white;
+    width:100%;
+}
+
+.admin { background:#e74c3c; }
+
+.hidden { display:none; }
+
+.paddle {
+    display:inline-block;
+    padding:6px 10px;
+    margin:4px;
+    background:white;
+    border-radius:20px;
+    border:1px solid #ccc;
+}
+
+.court { padding:10px; margin-bottom:10px; border-radius:6px; }
+.empty { border-left:5px solid green; }
+.active { border-left:5px solid red; }
+
+.selected {
+    background:#27ae60 !important;
+    color:white;
+}
+</style>
+</head>
+
+<body>
+
+<h1>🏓 East Side Pickle Paddle Rack</h1>
+
+<div id="login">
+    <input id="playerName" placeholder="Enter your name">
+    <button onclick="join()">Join Queue</button>
+    <button class="admin" onclick="adminLogin()">Admin</button>
+</div>
+
+<div id="app" class="hidden">
+
+<p><strong>Total Players:</strong> <span id="count"></span></p>
+
+<div id="courts"></div>
+
+<h3>Queue</h3>
+<div id="queue"></div>
+
+</div>
+
+<script type="module">
+
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+// 🔴 PASTE YOUR FIREBASE CONFIG HERE
+const firebaseConfig = {
+  apiKey: "PASTE",
+  authDomain: "PASTE",
+  projectId: "PASTE",
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const ref = doc(db, "pickleball", "state");
+
+let queue = [];
+let courts = [
+  {id:1, players:[]},
+  {id:2, players:[]}
+];
+
+let isAdmin = false;
+let selectedWinners = [];
+
+// 🔄 LIVE SYNC
+onSnapshot(ref, (snap)=>{
+    if(snap.exists()){
+        const data = snap.data();
+        queue = data.queue || [];
+        courts = data.courts || courts;
+        render();
+    }
+});
+
+// 💾 SAVE
+function save(){
+    setDoc(ref, {queue, courts});
+}
+
+// 👤 JOIN
+window.join = function(){
+    const name = document.getElementById("playerName").value.trim();
+
+    if(!name) return alert("Enter name");
+
+    if(queue.includes(name) || courts.some(c=>c.players.includes(name))){
+        return alert("Already in system");
+    }
+
+    queue.push(name);
+    save();
+    startApp();
+}
+
+// 🔐 ADMIN LOGIN
+window.adminLogin = function(){
+    const pass = prompt("Enter admin password:");
+    if(pass === "1234"){ // CHANGE THIS
+        isAdmin = true;
+        startApp();
+    }
+}
+
+// ▶ START APP
+function startApp(){
+    document.getElementById("login").classList.add("hidden");
+    document.getElementById("app").classList.remove("hidden");
+}
+
+// ▶ ASSIGN GAME
+window.assign = function(id){
+    if(!isAdmin) return;
+
+    if(queue.length < 4) return alert("Need 4 players");
+
+    let c = courts.find(x=>x.id===id);
+    if(c.players.length) return;
+
+    c.players = queue.splice(0,4);
+    save();
+}
+
+// 🏁 START WINNER PICK MODE
+window.finish = function(id){
+    if(!isAdmin) return;
+
+    let c = courts.find(x=>x.id===id);
+    if(c.players.length < 4) return;
+
+    selectedWinners = [];
+
+    let html = "<h3>Select 2 Winners</h3>";
+
+    c.players.forEach(p=>{
+        html += `<button onclick="toggleWinner('${p}', this)">${p}</button>`;
+    });
+
+    html += `<button onclick="confirmWinners(${id})">Confirm Winners</button>`;
+
+    document.getElementById("courts").innerHTML = html;
+}
+
+// 🎯 TOGGLE WINNER
+window.toggleWinner = function(name, btn){
+    if(selectedWinners.includes(name)){
+        selectedWinners = selectedWinners.filter(n=>n!==name);
+        btn.classList.remove("selected");
+    } else {
+        if(selectedWinners.length >= 2){
+            return alert("Only 2 winners allowed");
+        }
+        selectedWinners.push(name);
+        btn.classList.add("selected");
+    }
+}
+
+// ✅ CONFIRM WINNERS
+window.confirmWinners = function(id){
+    if(selectedWinners.length !== 2){
+        return alert("Select exactly 2 winners");
+    }
+
+    if(queue.length < 2){
+        return alert("Not enough players");
+    }
+
+    let c = courts.find(x=>x.id===id);
+
+    c.players = selectedWinners.concat(queue.splice(0,2));
+
+    save();
+}
+
+// 🎨 RENDER UI
+function render(){
+    document.getElementById("count").innerText =
+        queue.length + courts.reduce((a,c)=>a+c.players.length,0);
+
+    let courtsHTML = "";
+
+    courts.forEach(c=>{
+        let empty = c.players.length===0;
+
+        courtsHTML += `
+        <div class="court ${empty?'empty':'active'}">
+            <strong>Court ${c.id}</strong><br>
+            ${empty ? "Open" : c.players.join(", ")}
+
+            ${isAdmin ? (
+                empty
+                ? `<button onclick="assign(${c.id})">Start Game</button>`
+                : `<button onclick="finish(${c.id})">Finish Game</button>`
+            ) : ""}
+        </div>`;
+    });
+
+    document.getElementById("courts").innerHTML = courtsHTML;
+
+    let qHTML = "";
+    queue.forEach(p=>{
+        qHTML += `<span class="paddle">🏓 ${p}</span>`;
+    });
+
+    document.getElementById("queue").innerHTML = qHTML;
+}
+
+</script>
+
+</body>
+</html>
